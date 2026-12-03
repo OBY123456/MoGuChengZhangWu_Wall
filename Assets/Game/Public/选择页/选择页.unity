@@ -831,7 +831,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b375c4594fded644f809474d116dda08, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  serverPort: 8060
+  serverPort: 7060
   enableBroadcastDiscovery: 1
   broadcastAddress: 255.255.255.255
   manualServerIp: 
@@ -855,7 +855,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0e8da1d6fa28f8740b45f0d94f170c3c, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  listenPort: 8061
+  listenPort: 7061
   persistAcrossScenes: 1
   clientTimeoutSeconds: 5
   reopenIntervalSeconds: 2
@@ -1521,6 +1521,11 @@ PrefabInstance:
         type: 3}
       propertyPath: m_Name
       value: "\u8FD4\u56DE\u6309\u94AE"
+      objectReference: {fileID: 0}
+    - target: {fileID: 3472888705188538318, guid: bcd0fa765106a4d45b3e79ec8b680dd8,
+        type: 3}
+      propertyPath: m_IsActive
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 3683495770774282603, guid: bcd0fa765106a4d45b3e79ec8b680dd8,
         type: 3}

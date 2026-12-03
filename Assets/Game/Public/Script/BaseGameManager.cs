@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
@@ -40,6 +40,7 @@ public abstract class BaseGameManager : MonoBehaviour
 
     public bool AutoReadyGoOnDirectSceneStart = true;
 
+    public bool WasCancelledForSceneExit { get { return sceneExitRequested; } }
     public bool IsGameRunning { get; private set; }
     public bool IsPreparing { get; private set; }
 
@@ -55,9 +56,7 @@ public abstract class BaseGameManager : MonoBehaviour
     private int leftScoreTweenTarget, rightScoreTweenTarget;
     private Tween leftScoreTween, rightScoreTween;
 
-    protected bool IsScoreRolling =>
-        (leftScoreTween != null && leftScoreTween.IsActive()) ||
-        (rightScoreTween != null && rightScoreTween.IsActive());
+    protected bool IsScoreRolling => (leftScoreTween != null && leftScoreTween.IsActive()) || (rightScoreTween != null && rightScoreTween.IsActive());
 
     private int pendingGameplayActions;
     private bool gameEndRequested;
@@ -73,10 +72,10 @@ public abstract class BaseGameManager : MonoBehaviour
     public int AnswerEffectSortingOrder = 1000;
     [Min(0.01f)] public float AnswerEffectLifetime = 1f;
 
-    protected virtual void Awake()
-    {
+    protected virtual void Awake() {
         StopBGM();
-        EndPanel.Preload();
+        if (LScreenBuild.IsWall) EndPanel.Preload();
+        if (LScreenLink.Instance != null) LScreenLink.Instance.Received += OnLScreenMessage;
         questionTimer = QuestionDuration;
         ConfigureQuestionTimerImage();
         SetDisplayedLeftScore(leftScore);
@@ -85,8 +84,8 @@ public abstract class BaseGameManager : MonoBehaviour
         startupOwnedBySceneControl = SceneControl.TryRegisterGameManagerForStartup(this);
     }
 
-    protected virtual void Start()
-    {
+    protected virtual void Start() {
+        LScreenView.Apply(this);
         RefreshTimerUI();
         RefreshLocalizedScoreTexts();
 
@@ -96,14 +95,11 @@ public abstract class BaseGameManager : MonoBehaviour
             StartPreparation();
     }
 
-    private void AgainCallback(EventParamete data)
-    {
-        if (!sceneExitRequested && !IsGameRunning && !IsPreparing)
-            StartPreparation();
+    private void AgainCallback(EventParamete data) {
+        if (LScreenBuild.IsWall && !sceneExitRequested && !IsGameRunning && !IsPreparing) SceneControl.Instance.Replay();
     }
 
-    public void BeginReadyGoFromSceneControl()
-    {
+    public void BeginReadyGoFromSceneControl() {
         if (sceneExitRequested || SceneControl.IsTransitionInProgress)
             return;
 
@@ -114,19 +110,21 @@ public abstract class BaseGameManager : MonoBehaviour
     }
 
     /// <summary>先生成题目/棋盘，再播准备语音；准备阶段不计时、不接收游戏输入。</summary>
-    public void StartPreparation()
-    {
-        if (sceneExitRequested ||
-            startupOwnedBySceneControl ||
-            SceneControl.IsTransitionInProgress ||
-            IsGameRunning ||
-            IsPreparing ||
-            readyGoStarted)
+    public void StartPreparation() {
+        if (sceneExitRequested || startupOwnedBySceneControl || SceneControl.IsTransitionInProgress || IsGameRunning || IsPreparing || readyGoStarted)
         {
             return;
         }
 
         IsPreparing = true;
+        replicaReportedRevision = int.MinValue;
+        lastStateStamp = 0;
+        if (!LScreenBuild.IsWall)
+        {
+            ResetRoundState();
+            PrepareLScreenReplica();
+            return;
+        }
         StopBGM();
 
         if (nextQuestionRoutine != null)
@@ -148,8 +146,7 @@ public abstract class BaseGameManager : MonoBehaviour
         preparationRoutine = StartCoroutine(PreparationFlow());
     }
 
-    private IEnumerator PreparationFlow()
-    {
+    private IEnumerator PreparationFlow() {
         AudioClip preparationClip = GetPreparationVoiceClip();
 
         if (WaitForExternalPreparationVoice)
@@ -175,10 +172,7 @@ public abstract class BaseGameManager : MonoBehaviour
             // 至少等待当前语言语音本身的时长。
             yield return new WaitForSecondsRealtime(preparationClip.length);
 
-            yield return new WaitWhile(() =>
-                PreparationVoiceSource != null &&
-                PreparationVoiceSource.isPlaying &&
-                IsPreparing);
+            yield return new WaitWhile(() => PreparationVoiceSource != null && PreparationVoiceSource.isPlaying && IsPreparing);
 
             if (!IsPreparing)
                 yield break;
@@ -191,8 +185,7 @@ public abstract class BaseGameManager : MonoBehaviour
         OnPreparationVoiceEnded();
 
         // 语音和首题动画都结束后，再留 1 秒才开始倒计时。
-        yield return new WaitUntil(() =>
-            !IsPreparing || IsPreparationVisualReady());
+        yield return new WaitUntil(() => !IsPreparing || (IsPreparationVisualReady() && SceneControl.Instance.CanPlay && SceneControl.Instance.IsFloorReady(LScreenRevision)));
 
         if (!IsPreparing)
             yield break;
@@ -206,19 +199,17 @@ public abstract class BaseGameManager : MonoBehaviour
 
         if (readyGoPanel != null && readyGoPanel.isActiveAndEnabled)
         {
-            readyGoPanel.PlayCountdown(BeginActualGame);
+            readyGoPanel.PlayCountdown(() => SceneControl.Instance.ScheduleGameStart());
             yield break;
         }
 
-        BeginActualGame();
+        SceneControl.Instance.ScheduleGameStart();
     }
 
-    private AudioClip GetPreparationVoiceClip()
-    {
+    private AudioClip GetPreparationVoiceClip() {
         int index = LanguageManger.Instance != null && LanguageManger.Instance.GetLanguageType() == LanguageType.英文 ? 1 : 0;
 
-        if (PreparationVoiceClip == null ||
-            index >= PreparationVoiceClip.Length)
+        if (PreparationVoiceClip == null || index >= PreparationVoiceClip.Length)
         {
             return null;
         }
@@ -226,8 +217,7 @@ public abstract class BaseGameManager : MonoBehaviour
         return PreparationVoiceClip[index];
     }
 
-    public void NotifyPreparationVoiceFinished()
-    {
+    public void NotifyPreparationVoiceFinished() {
         externalVoiceFinished?.Invoke();
     }
 
@@ -238,9 +228,8 @@ public abstract class BaseGameManager : MonoBehaviour
     protected virtual void CleanupGame() { }
     protected virtual void CreateNextQuestion() { }
 
-    private void BeginActualGame()
-    {
-        if (sceneExitRequested || SceneControl.IsTransitionInProgress || IsGameRunning || !IsPreparing || !readyGoStarted)
+    public void BeginActualGame() {
+        if (sceneExitRequested || SceneControl.IsTransitionInProgress || IsGameRunning || !IsPreparing || (LScreenBuild.IsWall && !readyGoStarted))
         {
             return;
         }
@@ -251,18 +240,18 @@ public abstract class BaseGameManager : MonoBehaviour
 
         ResetRoundState();
         IsGameRunning = true;
-        InitGame();
+        if (LScreenBuild.IsWall) InitGame();
+        else OnLScreenReplicaStarted();
         RefreshTimerUI();
 
-        if (IsGameRunning && BGM != null)
+        if (LScreenBuild.IsWall && IsGameRunning && BGM != null)
         {
             BGM.Stop();
             BGM.Play();
         }
     }
 
-    private void ResetRoundState()
-    {
+    private void ResetRoundState() {
         KillScoreTweens();
         pendingGameplayActions = 0;
         gameEndRequested = false;
@@ -277,8 +266,9 @@ public abstract class BaseGameManager : MonoBehaviour
         OnBattleScoreChanged(leftScore, rightScore);
     }
 
-    protected virtual void Update()
-    {
+    protected virtual void Update() {
+        TickLScreen();
+        if (!LScreenBuild.IsWall || SceneControl.Instance == null || !SceneControl.Instance.CanPlay) return;
         if (!IsGameRunning)
             return;
 
@@ -313,34 +303,35 @@ public abstract class BaseGameManager : MonoBehaviour
         RefreshTimerUI();
     }
 
-    protected void StartQuestionTimer()
-    {
+    protected void StartQuestionTimer() {
+        if (LScreenBuild.IsWall && !SceneControl.Instance.IsFloorReady(LScreenRevision))
+        {
+            deferredQuestionRevision = LScreenRevision;
+            questionTimerRunning = false;
+            return;
+        }
+        deferredQuestionRevision = int.MinValue;
         questionTimer = QuestionDuration;
         questionTimerRunning = true;
         questionResolved = false;
         RefreshTimerUI();
     }
 
-    protected void StopQuestionTimer()
-    {
+    protected void StopQuestionTimer() {
         questionTimerRunning = false;
         RefreshTimerUI();
     }
 
     /// <summary>开始一个必须完成的操作，例如答案飞行及其判定。</summary>
-    protected void BeginProtectedAction()
-    {
+    protected void BeginProtectedAction() {
         pendingGameplayActions++;
     }
 
     /// <summary>所有已开始的操作结束后，才允许真正结算整局。</summary>
-    protected void EndProtectedAction()
-    {
+    protected void EndProtectedAction() {
         pendingGameplayActions = Mathf.Max(0, pendingGameplayActions - 1);
 
-        if (pendingGameplayActions == 0 &&
-            gameEndRequested &&
-            IsGameRunning)
+        if (pendingGameplayActions == 0 && gameEndRequested && IsGameRunning)
         {
             gameEndRequested = false;
             GameEnd(DetermineResult());
@@ -350,9 +341,7 @@ public abstract class BaseGameManager : MonoBehaviour
     protected virtual void OnGameEndWaitingForActions() { }
 
     /// <summary>传入 UI 屏幕坐标，生成 Z=0 的世界空间 SpriteRenderer 特效。</summary>
-    protected GameObject PlayAnswerEffect(
-        bool correct, Vector2 screenPosition)
-    {
+    protected GameObject PlayAnswerEffect( bool correct, Vector2 screenPosition) {
         int index = correct ? 0 : 1;
 
         if (AnswerEff == null || index >= AnswerEff.Length || AnswerEff[index] == null)
@@ -360,14 +349,11 @@ public abstract class BaseGameManager : MonoBehaviour
             return null;
         }
 
-        Camera camera = AnswerEffectCamera != null
-            ? AnswerEffectCamera
-            : Camera.main;
+        Camera camera = AnswerEffectCamera != null ? AnswerEffectCamera : Camera.main;
 
         if (camera == null)
         {
-            Debug.LogWarning(
-                "答题特效：没有找到带 MainCamera 标签的相机。", this);
+            Debug.LogWarning( "答题特效：没有找到带 MainCamera 标签的相机。", this);
             return null;
         }
 
@@ -394,14 +380,12 @@ public abstract class BaseGameManager : MonoBehaviour
 
         for (int i = 0; i < renderers.Length; i++)
         {
-            renderers[i].sortingOrder =
-                Mathf.Clamp(order + i, -32768, 32767);
+            renderers[i].sortingOrder = Mathf.Clamp(order + i, -32768, 32767);
         }
 
         if (renderers.Length == 0)
         {
-            Debug.LogWarning(
-                "答题特效预制体没有 SpriteRenderer。", effect);
+            Debug.LogWarning( "答题特效预制体没有 SpriteRenderer。", effect);
         }
 
         PlaySprite player = effect.GetComponentInChildren<PlaySprite>(true);
@@ -412,14 +396,12 @@ public abstract class BaseGameManager : MonoBehaviour
             player.Play();
         }
 
-        LeanPool.Despawn(
-            effect, Mathf.Max(0.01f, AnswerEffectLifetime));
+        LeanPool.Despawn( effect, Mathf.Max(0.01f, AnswerEffectLifetime));
 
         return effect;
     }
 
-    protected void ScheduleNextQuestion(Action action)
-    {
+    protected void ScheduleNextQuestion(Action action) {
         if (gameEndRequested)
             return;
 
@@ -429,8 +411,7 @@ public abstract class BaseGameManager : MonoBehaviour
         nextQuestionRoutine = StartCoroutine(NextQuestionFlow(action));
     }
 
-    private IEnumerator NextQuestionFlow(Action action)
-    {
+    private IEnumerator NextQuestionFlow(Action action) {
         StopQuestionTimer();
 
         yield return new WaitForSeconds(NextQuestionInterval);
@@ -442,13 +423,11 @@ public abstract class BaseGameManager : MonoBehaviour
             action?.Invoke();
     }
 
-    protected virtual void OnQuestionTimeout()
-    {
+    protected virtual void OnQuestionTimeout() {
         ScheduleNextQuestion(CreateNextQuestion);
     }
 
-    protected virtual void RefreshTimerUI()
-    {
+    protected virtual void RefreshTimerUI() {
         if (QuestionTimerImage != null)
         {
             QuestionTimerImage.fillAmount = Mathf.Clamp01(questionTimer / Mathf.Max(0.01f, QuestionDuration));
@@ -456,39 +435,33 @@ public abstract class BaseGameManager : MonoBehaviour
 
         if (GameTimerText != null)
         {
-            int s = Mathf.CeilToInt(
-                Mathf.Max(0, GameDuration - gameTimer));
+            int s = Mathf.CeilToInt( Mathf.Max(0, GameDuration - gameTimer));
 
             GameTimerText.text = $"{s / 60:00}:{s % 60:00}";
         }
     }
 
-    public virtual void AddLeftScore(int points)
-    {
+    public virtual void AddLeftScore(int points) {
         if (!IsGameRunning)
             return;
 
-        leftScore = (int)Math.Min(
-            int.MaxValue, Math.Max(0L, (long)leftScore + points));
+        leftScore = (int)Math.Min( int.MaxValue, Math.Max(0L, (long)leftScore + points));
 
         RefreshLeftScoreDisplay(true);
         OnBattleScoreChanged(leftScore, rightScore);
     }
 
-    public virtual void AddRightScore(int points)
-    {
+    public virtual void AddRightScore(int points) {
         if (!IsGameRunning)
             return;
 
-        rightScore = (int)Math.Min(
-            int.MaxValue, Math.Max(0L, (long)rightScore + points));
+        rightScore = (int)Math.Min( int.MaxValue, Math.Max(0L, (long)rightScore + points));
 
         RefreshRightScoreDisplay(true);
         OnBattleScoreChanged(leftScore, rightScore);
     }
 
-    public void SetBattleScores(int left, int right)
-    {
+    public void SetBattleScores(int left, int right) {
         leftScore = Mathf.Max(0, left);
         rightScore = Mathf.Max(0, right);
 
@@ -497,8 +470,7 @@ public abstract class BaseGameManager : MonoBehaviour
         OnBattleScoreChanged(leftScore, rightScore);
     }
 
-    private void ConfigureQuestionTimerImage()
-    {
+    private void ConfigureQuestionTimerImage() {
         if (QuestionTimerImage == null)
             return;
 
@@ -508,40 +480,33 @@ public abstract class BaseGameManager : MonoBehaviour
         QuestionTimerImage.fillAmount = 1f;
     }
 
-    private void SetDisplayedLeftScore(int value)
-    {
+    private void SetDisplayedLeftScore(int value) {
         displayedLeftScore = value;
 
         if (leftScoreText != null)
             leftScoreText.text = FormatScore(value);
     }
 
-    private void SetDisplayedRightScore(int value)
-    {
+    private void SetDisplayedRightScore(int value) {
         displayedRightScore = value;
 
         if (rightScoreText != null)
             rightScoreText.text = FormatScore(value);
     }
 
-    private static string FormatScore(int value)
-    {
+    private static string FormatScore(int value) {
         string unit = LanguageManger.Instance != null? LanguageManger.Instance.GetValue("分"): "分";
 
         return value + " " + (string.IsNullOrWhiteSpace(unit) ? "分" : unit.Trim());
     }
 
-    public void RefreshLocalizedScoreTexts()
-    {
+    public void RefreshLocalizedScoreTexts() {
         SetDisplayedLeftScore(displayedLeftScore);
         SetDisplayedRightScore(displayedRightScore);
     }
 
-    private void RefreshLeftScoreDisplay(bool animate)
-    {
-        if (animate &&
-            leftScoreTween != null &&
-            leftScoreTweenTarget == leftScore)
+    private void RefreshLeftScoreDisplay(bool animate) {
+        if (animate && leftScoreTween != null && leftScoreTweenTarget == leftScore)
         {
             return;
         }
@@ -552,35 +517,19 @@ public abstract class BaseGameManager : MonoBehaviour
         leftScoreTween = null;
         leftScoreTweenTarget = leftScore;
 
-        if (!animate ||
-            leftScoreText == null ||
-            ScoreRollDuration <= 0f ||
-            displayedLeftScore == leftScore)
+        if (!animate || leftScoreText == null || ScoreRollDuration <= 0f || displayedLeftScore == leftScore)
         {
             SetDisplayedLeftScore(leftScore);
             return;
         }
 
-        leftScoreTween = DOTween.To(
-                () => displayedLeftScore,
-                SetDisplayedLeftScore,
-                leftScore,
-                ScoreRollDuration)
-            .SetEase(ScoreRollEase)
-            .OnComplete(() =>
-            {
-                SetDisplayedLeftScore(leftScore);
-                leftScoreTween = null;
-            });
+        leftScoreTween = DOTween.To( () => displayedLeftScore, SetDisplayedLeftScore, leftScore, ScoreRollDuration) .SetEase(ScoreRollEase) .OnComplete(() => { SetDisplayedLeftScore(leftScore); leftScoreTween = null; });
 
         leftScoreTween.Play();
     }
 
-    private void RefreshRightScoreDisplay(bool animate)
-    {
-        if (animate &&
-            rightScoreTween != null &&
-            rightScoreTweenTarget == rightScore)
+    private void RefreshRightScoreDisplay(bool animate) {
+        if (animate && rightScoreTween != null && rightScoreTweenTarget == rightScore)
         {
             return;
         }
@@ -591,32 +540,18 @@ public abstract class BaseGameManager : MonoBehaviour
         rightScoreTween = null;
         rightScoreTweenTarget = rightScore;
 
-        if (!animate ||
-            rightScoreText == null ||
-            ScoreRollDuration <= 0f ||
-            displayedRightScore == rightScore)
+        if (!animate || rightScoreText == null || ScoreRollDuration <= 0f || displayedRightScore == rightScore)
         {
             SetDisplayedRightScore(rightScore);
             return;
         }
 
-        rightScoreTween = DOTween.To(
-                () => displayedRightScore,
-                SetDisplayedRightScore,
-                rightScore,
-                ScoreRollDuration)
-            .SetEase(ScoreRollEase)
-            .OnComplete(() =>
-            {
-                SetDisplayedRightScore(rightScore);
-                rightScoreTween = null;
-            });
+        rightScoreTween = DOTween.To( () => displayedRightScore, SetDisplayedRightScore, rightScore, ScoreRollDuration) .SetEase(ScoreRollEase) .OnComplete(() => { SetDisplayedRightScore(rightScore); rightScoreTween = null; });
 
         rightScoreTween.Play();
     }
 
-    private void KillScoreTweens()
-    {
+    private void KillScoreTweens() {
         if (leftScoreTween != null)
             leftScoreTween.Kill();
 
@@ -632,11 +567,9 @@ public abstract class BaseGameManager : MonoBehaviour
     public int GetLeftScore() => leftScore;
     public int GetRightScore() => rightScore;
 
-    public float GetRemainingTime() =>
-        Mathf.Max(0, GameDuration - gameTimer);
+    public float GetRemainingTime() => Mathf.Max(0, GameDuration - gameTimer);
 
-    protected virtual ResultType DetermineResult()
-    {
+    protected virtual ResultType DetermineResult() {
         if (leftScore > rightScore)
             return ResultType.左边胜利;
 
@@ -646,8 +579,7 @@ public abstract class BaseGameManager : MonoBehaviour
         return ResultType.平局;
     }
 
-    public virtual void GameEnd(ResultType result)
-    {
+    public virtual void GameEnd(ResultType result) {
         if (!IsGameRunning)
             return;
 
@@ -674,31 +606,27 @@ public abstract class BaseGameManager : MonoBehaviour
         if (BGM != null)
             BGM.Stop();
 
-        if (EndPanel.Instance != null)
-            EndPanel.Instance.ShowResult(result, leftScore, rightScore);
+        PublishLScreenState(true);
+        if (LScreenBuild.IsWall && EndPanel.Instance != null) EndPanel.Instance.ShowResult(result, leftScore, rightScore);
     }
 
-    public void GameEndBattle(int left, int right)
-    {
+    public void GameEndBattle(int left, int right) {
         SetBattleScores(left, right);
         GameEnd(DetermineResult());
     }
 
-    public void ForceEndGame()
-    {
+    public void ForceEndGame() {
         if (IsGameRunning)
             GameEnd(DetermineResult());
     }
 
     /// <summary>安全停止背景音乐，供 Awake 和准备流程调用。</summary>
-    private void StopBGM()
-    {
+    private void StopBGM() {
         if (BGM != null)
             BGM.Stop();
     }
 
-    public virtual void CancelForSceneExit()
-    {
+    public virtual void CancelForSceneExit() {
         if (sceneExitRequested)
             return;
 
@@ -731,19 +659,125 @@ public abstract class BaseGameManager : MonoBehaviour
             PreparationVoiceSource.Stop();
     }
 
-    protected virtual void OnDestroy()
-    {
+    protected virtual void OnDestroy() {
+        if (LScreenLink.Instance != null) LScreenLink.Instance.Received -= OnLScreenMessage;
         CancelForSceneExit();
         SceneControl.UnregisterGameManagerForStartup(this);
         EventManager.RemoveListener(GenericEventEnumType.Generic, "Again", AgainCallback);
     }
 
-    void OnValidate()
-    {
+    void OnValidate() {
         // 无论面板怎么改，只要长度不是2，就强制改成2
         if (PreparationVoiceClip == null || PreparationVoiceClip.Length != 2)
         {
             System.Array.Resize(ref PreparationVoiceClip, 2);
         }
     }
+    private float nextNetworkSnapshot;
+    private int snapshotStamp, lastStateStamp;
+    private int replicaReportedRevision = int.MinValue;
+    private int deferredQuestionRevision = int.MinValue;
+    private bool replicaServerRunning;
+    protected bool ReplicaVisualReady;
+    protected bool ReplicaCanInput { get { return !LScreenBuild.IsWall && IsGameRunning && replicaServerRunning && ReplicaVisualReady && SceneControl.Instance.CanPlay; } }
+    public virtual int LScreenRevision { get { return 1; } }
+    protected virtual Type LScreenDataType { get { return typeof(MathGameData); } }
+    protected virtual LScreenGameData CaptureLScreenState() { return null; }
+    protected virtual void ApplyLScreenState(LScreenGameData data) { }
+    protected virtual void HandleLScreenInput(LScreenGameData data) { }
+    protected virtual void HandleLScreenFeedback(LScreenGameData data) { }
+    protected virtual void PrepareLScreenReplica() { ReplicaVisualReady = false; }
+    protected virtual void OnLScreenReplicaStarted() { }
+    public virtual void CollectLScreenViews(System.Collections.Generic.List<Transform> wall, System.Collections.Generic.List<Transform> floor) { }
+
+    private void TickLScreen() {
+        SceneControl controller = SceneControl.Instance;
+        if (controller == null || controller.RoundId <= 0 || sceneExitRequested) return;
+        if (LScreenBuild.IsWall)
+        {
+            if (deferredQuestionRevision == LScreenRevision && IsGameRunning && controller.IsFloorReady(LScreenRevision)) StartQuestionTimer();
+            if ((IsPreparing || IsGameRunning) && Time.unscaledTime >= nextNetworkSnapshot)
+            {
+                nextNetworkSnapshot = Time.unscaledTime + 0.1f;
+                PublishLScreenState();
+            }
+        }
+        else if (ReplicaVisualReady && replicaReportedRevision != LScreenRevision && controller.CanPlay)
+        {
+            if (controller.ReportVisualReady(LScreenRevision)) replicaReportedRevision = LScreenRevision;
+        }
+    }
+
+    protected void PublishLScreenState(bool reliable = false) {
+        SceneControl controller = SceneControl.Instance;
+        if (!LScreenBuild.IsWall || controller == null || controller.RoundId <= 0 || !controller.CanPlay) return;
+        LScreenGameData data = CaptureLScreenState();
+        if (data == null) return;
+        data.Revision = LScreenRevision;
+        data.LeftScore = leftScore;
+        data.RightScore = rightScore;
+        data.Running = IsGameRunning;
+        data.Preparing = IsPreparing;
+        data.Remaining = GetRemainingTime();
+        data.QuestionRemaining = questionTimer;
+        data.TimerRunning = questionTimerRunning;
+        LScreenLink.Instance.Send("State:" + GetType().Name, controller.FlowId, controller.RoundId, data, reliable, 0d, ++snapshotStamp);
+    }
+
+    protected void SubmitLScreenInput(LScreenGameData data) {
+        if (!ReplicaCanInput) return;
+        SceneControl controller = SceneControl.Instance;
+        LScreenLink.Instance.Send("Input:" + GetType().Name, controller.FlowId, controller.RoundId, data);
+    }
+
+    protected void SendLScreenFeedback(LScreenGameData data) {
+        SceneControl controller = SceneControl.Instance;
+        LScreenLink.Instance.Send("Feedback:" + GetType().Name, controller.FlowId, controller.RoundId, data);
+    }
+
+    private void OnLScreenMessage(LScreenFrame frame) {
+        SceneControl controller = SceneControl.Instance;
+        if (controller == null || sceneExitRequested || controller.IsLoading || frame.Flow != controller.FlowId || frame.Round != controller.RoundId || frame.Round <= 0) return;
+        string suffix = ":" + GetType().Name;
+        if (frame.Kind != "State" + suffix && frame.Kind != "Input" + suffix && frame.Kind != "Feedback" + suffix) return;
+        LScreenGameData data;
+        try { data = Newtonsoft.Json.JsonConvert.DeserializeObject(frame.Json, LScreenDataType) as LScreenGameData; }
+        catch (Exception exception) { Debug.LogWarning("L幕玩法消息解析失败：" + exception.Message); return; }
+        if (data == null) return;
+        if (LScreenBuild.IsWall)
+        {
+            if (frame.Kind == "Input" + suffix && IsGameRunning && controller.CanPlay) HandleLScreenInput(data);
+            return;
+        }
+        if (frame.Kind == "Feedback" + suffix) { HandleLScreenFeedback(data); return; }
+        if (frame.Kind != "State" + suffix || frame.Stamp <= lastStateStamp) return;
+        lastStateStamp = frame.Stamp;
+        replicaServerRunning = data.Running;
+        questionTimer = data.QuestionRemaining;
+        questionTimerRunning = data.TimerRunning;
+        leftScore = data.LeftScore;
+        rightScore = data.RightScore;
+        if (!data.Running && !data.Preparing) IsGameRunning = false;
+        ApplyLScreenState(data);
+    }
+
+    public void ResetForLScreenReplay() {
+        if (preparationRoutine != null) StopCoroutine(preparationRoutine);
+        if (nextQuestionRoutine != null) StopCoroutine(nextQuestionRoutine);
+        preparationRoutine = nextQuestionRoutine = null;
+        if (readyGoPanel != null) readyGoPanel.CancelCountdown();
+        if (PreparationVoiceSource != null) PreparationVoiceSource.Stop();
+        StopBGM();
+        CleanupGame();
+        IsGameRunning = IsPreparing = false;
+        readyGoStarted = false;
+        startupOwnedBySceneControl = false;
+        sceneExitRequested = false;
+        deferredQuestionRevision = int.MinValue;
+        ReplicaVisualReady = false;
+        replicaServerRunning = false;
+        replicaReportedRevision = int.MinValue;
+        lastStateStamp = 0;
+    }
+
 }
