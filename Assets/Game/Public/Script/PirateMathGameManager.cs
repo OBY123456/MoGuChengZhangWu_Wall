@@ -316,11 +316,7 @@ public class PirateMathGameManager : BaseGameManager
     }
 
     private void Choose(bool left, int index) {
-        if (!LScreenBuild.IsWall)
-        {
-            if (ReplicaCanInput && index >= 0 && index < 3 && (left ? replicaLeftEnabled : replicaRightEnabled)) SubmitLScreenInput(new MathGameData { Revision = revision, Side = left ? 0 : 1, Index = index });
-            return;
-        }
+
         if (!IsGameRunning || ending || !inputEnabled || !entranceReady || questionResolved || !questionTimerRunning || GetRemainingTime() <= 0f) return;
         if (index < 0 || index >= 3 || (left ? leftAnswered : rightAnswered)) return;
         int side = left ? 0 : 1;
@@ -560,59 +556,8 @@ public class PirateMathGameManager : BaseGameManager
         return new MathGameData { LeftAnswers = (int[])leftAnswers.Clone(), RightAnswers = (int[])rightAnswers.Clone(), LeftEnabled = IsGameRunning && inputEnabled && !leftAnswered && !protectedAnswers[0] && questionTimerRunning, RightEnabled = IsGameRunning && inputEnabled && !rightAnswered && !protectedAnswers[1] && questionTimerRunning };
     }
 
-    protected override void PrepareLScreenReplica() {
-        ending = false;
-        changing = false;
-        ReplicaVisualReady = false;
-        KillMathTweens();
-        DisableAllButtons();
-        revision = -1;
-    }
-
-    protected override void ApplyLScreenState(LScreenGameData value) {
-        MathGameData data = (MathGameData)value;
-        if (data.LeftAnswers == null || data.RightAnswers == null || data.LeftAnswers.Length != 3 || data.RightAnswers.Length != 3) return;
-        if (revision != data.Revision)
-        {
-            revision = data.Revision;
-            ReplicaVisualReady = false;
-            KillMathTweens();
-            Sequence sequence = DOTween.Sequence().SetUpdate(true).Pause();
-            entranceSequence = sequence;
-            for (int side = 0; side < 2; side++)
-            {
-                int[] values = side == 0 ? data.LeftAnswers : data.RightAnswers;
-                for (int i = 0; i < 3; i++)
-                {
-                    TouchUIButton button = GetButton(side, i);
-                    Text label = button.GetComponentInChildren<Text>(true);
-                    if (label != null) label.text = values[i].ToString();
-                    button.transform.localScale = Vector3.zero;
-                    sequence.Insert((side * 3 + i) * WaveStaggerInterval, CreateBounceTween(button.transform as RectTransform, buttonScales[side, i], ButtonAppearDuration));
-                }
-            }
-            sequence.OnComplete(() => { entranceSequence = null; ReplicaVisualReady = true; RefreshLScreenReplicaButtons(); });
-            sequence.Play();
-        }
-        replicaLeftEnabled = data.LeftEnabled;
-        replicaRightEnabled = data.RightEnabled;
-        RefreshLScreenReplicaButtons();
-    }
-
-    private bool replicaLeftEnabled, replicaRightEnabled;
-    private void RefreshLScreenReplicaButtons() {
-        for (int side = 0; side < 2; side++) for (int i = 0; i < 3; i++) GetButton(side, i).interactable = ReplicaCanInput && (side == 0 ? replicaLeftEnabled : replicaRightEnabled);
-    }
-
-    protected override void OnLScreenReplicaStarted() { RefreshLScreenReplicaButtons(); }
     protected override void HandleLScreenInput(LScreenGameData data) {
         if (data.Revision == revision && data.Side >= 0 && data.Side < 2) Choose(data.Side == 0, data.Index);
-    }
-
-    protected override void HandleLScreenFeedback(LScreenGameData data) {
-        if (data.Revision != revision || data.Side < 0 || data.Side > 1 || data.Index < 0 || data.Index > 2) return;
-        TouchUIButton button = GetButton(data.Side, data.Index);
-        PlayAnswerEffect(data.Correct, GetScreenCenter(button.transform as RectTransform));
     }
 
     public override void CollectLScreenViews(List<Transform> wall, List<Transform> floor) {

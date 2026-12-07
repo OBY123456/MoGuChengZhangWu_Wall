@@ -153,11 +153,7 @@ public class PirateCoinStepGameManager : BaseGameManager
     }
 
     public void TryStep(PirateCoinStepItem item, Vector3 point) {
-        if (!LScreenBuild.IsWall)
-        {
-            if (ReplicaCanInput && replicaEnabled && item != null && !item.IsConsumed) SubmitLScreenInput(new CoinGameData { Revision = revision, Side = item.Side, Index = item.CellIndex });
-            return;
-        }
+
         if (!IsGameRunning || ending || revealing || changing || questionResolved || !questionTimerRunning || GetRemainingTime() <= 0f) return;
         if (item == null || item.Owner != this || item.Revision != revision || !item.TryClaim()) return;
         int side = item.Side;
@@ -178,15 +174,9 @@ public class PirateCoinStepGameManager : BaseGameManager
         if (remaining[0] == 0 && remaining[1] == 0) ResolveQuestion();
     }
 
-
-
-
-
     private static Vector2 GetScreenCenter(RectTransform rect) {
         return RectTransformUtility.WorldToScreenPoint(PirateCoinStepItem.GetUICamera(rect), rect.TransformPoint(rect.rect.center));
     }
-
-
 
     private void FinishItemAnimation(PendingStep step) {
         PirateCoinStepItem item = step.Item;
@@ -320,7 +310,7 @@ public class PirateCoinStepGameManager : BaseGameManager
         return false;
     }
     private int[] leftPlan, rightPlan;
-    private bool replicaEnabled;
+
     public override int LScreenRevision { get { return revision; } }
     protected override System.Type LScreenDataType { get { return typeof(CoinGameData); } }
     protected override LScreenGameData CaptureLScreenState() {
@@ -336,88 +326,12 @@ public class PirateCoinStepGameManager : BaseGameManager
         return new CoinGameData { LeftPlan = leftPlan, RightPlan = rightPlan, LeftVisible = leftVisible, RightVisible = rightVisible, Enabled = IsGameRunning && !revealing && !changing && !ending && questionTimerRunning };
     }
 
-    protected override void PrepareLScreenReplica() {
-        ClearBoard();
-        ending = false;
-        revision = -1;
-        ReplicaVisualReady = false;
-    }
-
-    protected override void ApplyLScreenState(LScreenGameData value) {
-        CoinGameData data = (CoinGameData)value;
-        if (!ValidReplicaPlan(data.LeftPlan, LeftCells) || !ValidReplicaPlan(data.RightPlan, RightCells) || data.LeftVisible == null || data.RightVisible == null || data.LeftVisible.Length != LeftCells.Length || data.RightVisible.Length != RightCells.Length) return;
-        if (revision != data.Revision)
-        {
-            ClearBoard();
-            revision = data.Revision;
-            ending = false;
-            changing = false;
-            revealing = true;
-            ReplicaVisualReady = false;
-            leftPlan = data.LeftPlan;
-            rightPlan = data.RightPlan;
-            Canvas.ForceUpdateCanvases();
-            entrance = DOTween.Sequence().SetUpdate(true).Pause();
-            SpawnReplicaSide(LeftCells, leftPlan, 0);
-            SpawnReplicaSide(RightCells, rightPlan, 1);
-            entrance.OnComplete(() => { entrance = null; revealing = false; ReplicaVisualReady = true; RefreshLScreenReplicaItems(); });
-            entrance.Play();
-        }
-        replicaEnabled = data.Enabled;
-        foreach (PirateCoinStepItem item in new List<PirateCoinStepItem>(items))
-        {
-            if (item == null || item.IsConsumed) continue;
-            bool visible = item.Side == 0 ? data.LeftVisible[item.CellIndex] : data.RightVisible[item.CellIndex];
-            if (visible) continue;
-            if (!item.TryClaim())
-            {
-                item.SetTouchable(true);
-                if (!item.TryClaim()) continue;
-            }
-            item.PlayLScreenTouchEffect();
-            PirateCoinStepItem captured = item;
-            item.PlayStep(StepDuration, 0f, () => { items.Remove(captured); if (captured != null) LeanPool.Despawn(captured.gameObject); });
-        }
-        RefreshLScreenReplicaItems();
-    }
-
-    private bool ValidReplicaPlan(int[] plan, RectTransform[] cells) {
-        if (plan == null || cells == null || plan.Length != cells.Length || ItemParent == null || ScoreItem == null) return false;
-        foreach (int item in plan) if (item < -1 || item >= ScoreItem.Length || (item == -1 && Boom == null)) return false;
-        return true;
-    }
-
-    private void SpawnReplicaSide(RectTransform[] cells, int[] plan, int side) {
-        for (int i = 0; i < cells.Length; i++)
-        {
-            GameObject prefab = plan[i] < 0 ? Boom : ScoreItem[plan[i]];
-            GameObject clone = LeanPool.Spawn(prefab, ItemParent, false);
-            PirateCoinStepItem item = clone.GetComponent<PirateCoinStepItem>();
-            items.Add(item);
-            item.Initialize(this, cells[i], prefab.GetComponent<RectTransform>(), side, revision, plan[i] < 0);
-            item.CellIndex = i;
-            item.InsertEntrance(entrance, i * PopInterval, PopDuration);
-        }
-    }
-
-    private void RefreshLScreenReplicaItems() {
-        foreach (PirateCoinStepItem item in items) if (item != null) item.SetTouchable(ReplicaCanInput && replicaEnabled && !revealing);
-    }
-
-    protected override void OnLScreenReplicaStarted() { RefreshLScreenReplicaItems(); }
     protected override void HandleLScreenInput(LScreenGameData data) {
         if (data.Revision != revision || data.Side < 0 || data.Side > 1) return;
         foreach (PirateCoinStepItem item in items)
         {
             if (item != null && item.Side == data.Side && item.CellIndex == data.Index) { TryStep(item, item.transform.position); return; }
         }
-    }
-
-    protected override void HandleLScreenFeedback(LScreenGameData data) {
-        if (data.Revision != revision || data.Side < 0 || data.Side > 1) return;
-        RectTransform[] cells = data.Side == 0 ? LeftCells : RightCells;
-        if (data.Index < 0 || data.Index >= cells.Length) return;
-        PlayAnswerEffect(data.Correct, GetScreenCenter(cells[data.Index]));
     }
 
     public override void CollectLScreenViews(List<Transform> wall, List<Transform> floor) {

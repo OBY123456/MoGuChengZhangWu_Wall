@@ -196,7 +196,7 @@ public class PirateMazeGameManager : BaseGameManager
     }
 
     protected override void Update() {
-        if (!LScreenBuild.IsWall) { base.Update(); return; }
+
         if (!IsGameRunning) { base.Update(); return; }
         if (!SceneControl.Instance.CanPlay) return;
         if (!IsGameRunning) return;
@@ -811,12 +811,7 @@ public class PirateMazeGameManager : BaseGameManager
     private bool CanOperate(int side) => side >= 0 && side < 2 && IsGameRunning && !ending && configurationValid && sides[side].Map != null && sides[side].Ready && sides[side].InputEnabled && !sides[side].Resolved && !sides[side].Busy;
 
     private void Move(bool left, Vector2Int delta) {
-        if (!LScreenBuild.IsWall)
-        {
-            int action = delta == Vector2Int.up ? 0 : delta == Vector2Int.down ? 1 : delta == Vector2Int.left ? 2 : 3;
-            if (ReplicaCanInput && (left ? replicaLeftEnabled : replicaRightEnabled)) SubmitLScreenInput(new MazeGameData { Revision = left ? replicaLeftVersion : replicaRightVersion, Side = left ? 0 : 1, Index = action });
-            return;
-        }
+
         int side = left ? 0 : 1;
         if (!CanOperate(side)) return;
         SideState state = sides[side];
@@ -1245,8 +1240,6 @@ public class PirateMazeGameManager : BaseGameManager
     }
 
     protected override void CleanupGame() {
-        if (replicaEntrance != null) replicaEntrance.Kill();
-        replicaEntrance = null;
         ending = true;
         // 正式结算只停止逻辑和动画，保留场上物体及当前位置。
         for (int side = 0; side < 2; side++) StopSideForSettlement(side);
@@ -1294,44 +1287,12 @@ public class PirateMazeGameManager : BaseGameManager
         UnbindButtons();
         base.OnDestroy();
     }
-    private bool replicaLeftEnabled, replicaRightEnabled;
-    private int replicaLeftVersion, replicaRightVersion;
-    private Sequence replicaEntrance;
+
     protected override System.Type LScreenDataType { get { return typeof(MazeGameData); } }
     protected override LScreenGameData CaptureLScreenState() {
         return new MazeGameData { LeftVersion = sides[0].Version, RightVersion = sides[1].Version, LeftCell = sides[0].Cell, RightCell = sides[1].Cell, LeftEnabled = CanOperate(0), RightEnabled = CanOperate(1) };
     }
 
-    protected override void PrepareLScreenReplica() {
-        ReplicaVisualReady = false;
-        if (replicaEntrance != null) replicaEntrance.Kill();
-        DisableAllButtons();
-        replicaLeftEnabled = replicaRightEnabled = false;
-        replicaEntrance = DOTween.Sequence().SetUpdate(true).Pause();
-        for (int side = 0; side < 2; side++) for (int action = 0; action < 4; action++)
-        {
-            TouchUIButton button = GetButton(side, action);
-            button.transform.localScale = Vector3.zero;
-            replicaEntrance.Insert((side * 4 + action) * WaveStaggerInterval, CreateBounceTween(button.transform as RectTransform, buttonScales[side, action], ButtonAppearDuration));
-        }
-        replicaEntrance.OnComplete(() => { replicaEntrance = null; ReplicaVisualReady = true; RefreshLScreenReplicaButtons(); });
-        replicaEntrance.Play();
-    }
-
-    protected override void ApplyLScreenState(LScreenGameData value) {
-        MazeGameData data = (MazeGameData)value;
-        replicaLeftEnabled = data.LeftEnabled;
-        replicaRightEnabled = data.RightEnabled;
-        replicaLeftVersion = data.LeftVersion;
-        replicaRightVersion = data.RightVersion;
-        RefreshLScreenReplicaButtons();
-    }
-
-    private void RefreshLScreenReplicaButtons() {
-        for (int side = 0; side < 2; side++) for (int action = 0; action < 4; action++) GetButton(side, action).interactable = ReplicaCanInput && (side == 0 ? replicaLeftEnabled : replicaRightEnabled);
-    }
-
-    protected override void OnLScreenReplicaStarted() { RefreshLScreenReplicaButtons(); }
     protected override void HandleLScreenInput(LScreenGameData data) {
         if (data.Side < 0 || data.Side > 1 || data.Revision != sides[data.Side].Version || data.Index < 0 || data.Index > 3) return;
         Vector2Int[] directions = { Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right };

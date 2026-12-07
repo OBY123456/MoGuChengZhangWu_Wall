@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using UnityEngine.UI;
 
 [Serializable]
 public class SceneData
@@ -47,6 +46,10 @@ public class SceneControl : MonoBehaviour
     [Tooltip("承载主题地图的 Canvas 或其子节点；留空自动查找本预制体内的 Canvas。")]
     public RectTransform LevelMapParent;
 
+    [Header("全局返回按钮")]
+    [Tooltip("绑定本常驻预制体 Canvas 下的返回按钮，不要放在临时主题地图或首页选择面板内。位置、尺寸和 Canvas 设置沿用预制体配置。")]
+    public TouchUIButton BackBtn;
+
     public bool IsLoading { get { return loading; } }
     public static bool IsReturningHome { get { return instance != null && instance.returningHome; } }
     public static bool IsTransitionInProgress { get { return instance != null && instance.loading; } }
@@ -78,9 +81,9 @@ public class SceneControl : MonoBehaviour
         if (transform.parent != null) transform.SetParent(null, true);
         DontDestroyOnLoad(gameObject);
         ResolveMapParent();
-        // 这个常驻预制体只承载 Overlay UI，不参与游戏场景的相机或音频监听。
-        foreach (Camera camera in GetComponentsInChildren<Camera>(true)) camera.enabled = false;
-        foreach (AudioListener listener in GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
+        SceneManager.activeSceneChanged += OnActiveSceneChanged;
+        RefreshBackButton();
+        // 相机、AudioListener 和 Canvas 均沿用预制体的默认配置。
         if (LScreenLink.Instance != null)
         {
             LScreenLink.Instance.Received += OnMessage;
@@ -88,9 +91,27 @@ public class SceneControl : MonoBehaviour
         }
     }
 
+    private void OnEnable() {
+        if (instance != this) return;
+        if (BackBtn != null) { BackBtn.RemoveListener(Back); BackBtn.AddListener(Back); }
+        RefreshBackButton();
+    }
+
+    private void OnDisable() {
+        if (BackBtn != null) BackBtn.RemoveListener(Back);
+    }
+
+    private void OnActiveSceneChanged(Scene previous, Scene current) { RefreshBackButton(); }
+
+    private void RefreshBackButton() {
+        if (BackBtn == null) return;
+        bool visible = !returningHome && (loading || SceneManager.GetActiveScene().name != HomeSceneName);
+        if (BackBtn.gameObject.activeSelf != visible) BackBtn.gameObject.SetActive(visible);
+    }
+
     private void Start() {
         // 单独运行某个游戏场景时也走同步过场；正常从首页启动不触发。
-        if (LScreenBuild.IsWall && !loading && TryFindGameScene(SceneManager.GetActiveScene().name, out SceneData data, out int level)) StartCoroutine(StartDirectScene(data, level));
+        if (!loading && TryFindGameScene(SceneManager.GetActiveScene().name, out SceneData data, out int level)) StartCoroutine(StartDirectScene(data, level));
     }
 
     private IEnumerator StartDirectScene(SceneData data, int level) {
@@ -111,13 +132,13 @@ public class SceneControl : MonoBehaviour
 
     public bool TryLoadFirstGameScene(string gameName)
     {
-        if (!LScreenBuild.IsWall || loading || !CanPlay || SceneDatas == null) return false;
+        if (loading || !CanPlay || SceneDatas == null) return false;
         SceneData found = SceneDatas.Find(data => data != null && data.GameName == gameName);
         return found != null && RequestLevel(found, 0);
     }
 
     public bool TryLoadNextGameScene() {
-        if (!LScreenBuild.IsWall || loading || !CanPlay || CurrentGameData == null || CurrentGameData.SceneName == null) return false;
+        if (loading || !CanPlay || CurrentGameData == null || CurrentGameData.SceneName == null) return false;
         int next = CurrentLevelIndex + 1;
         while (next < CurrentGameData.SceneName.Length && string.IsNullOrWhiteSpace(CurrentGameData.SceneName[next])) next++;
         return next >= CurrentGameData.SceneName.Length ? TryReturnHome() : RequestLevel(CurrentGameData, next);
@@ -136,7 +157,7 @@ public class SceneControl : MonoBehaviour
     }
 
     public bool TryReturnHome() {
-        if (!LScreenBuild.IsWall) return false;
+
         if (returningHome) return true;
         if (!CanPlay || !CanLoadScene(HomeSceneName)) return false;
         string flow = Guid.NewGuid().ToString("N");
@@ -149,18 +170,20 @@ public class SceneControl : MonoBehaviour
     public void LoadScene(string sceneName) { LoadGameScene(sceneName); }
     public void LoadGameScene(string sceneName) {
         if (sceneName == HomeSceneName) { TryReturnHome(); return; }
-        if (LScreenBuild.IsWall && !loading && CanPlay && TryFindGameScene(sceneName, out SceneData game, out int level)) RequestLevel(game, level);
+        if (!loading && CanPlay && TryFindGameScene(sceneName, out SceneData game, out int level)) RequestLevel(game, level);
     }
-    public void Back() { TryReturnHome(); }
+    public void Back() {
+        if (!TryReturnHome()) Debug.LogWarning("返回首页失败，请确认两端连接和首页场景配置。", this);
+    }
 
     private void OnPeerRestarted() {
         // 对端进程重启后放弃旧题，双方重新回到首页，避免旧输入污染新局。
-        if (LScreenBuild.IsWall) { returningHome = false; TryReturnHome(); }
+        { returningHome = false; TryReturnHome(); }
     }
 
     private void OnMessage(LScreenFrame frame)
     {
-        if (!LScreenBuild.IsWall || frame == null || frame.Flow != FlowId) return;
+        if (frame == null || frame.Flow != FlowId) return;
         if (frame.Kind == "HomeRequest" && frame.Round == RoundId) { TryReturnHome(); return; }
         if (frame.Kind == "TransitionReady" && loading && frame.Round == 0) remoteReady = true;
         if (frame.Kind == "SceneReady" && frame.Round == 0) remoteSceneReady = true;
@@ -184,6 +207,7 @@ public class SceneControl : MonoBehaviour
         destination = data;
         loading = true;
         returningHome = data.Home;
+        RefreshBackButton();
         localReady = remoteReady = sceneReady = remoteSceneReady = false;
         activationScheduled = prepareScheduled = startScheduled = startRequested = false;
         FloorVisualReady = false;
@@ -250,24 +274,26 @@ public class SceneControl : MonoBehaviour
         if (version != transitionVersion) yield break;
         loading = false;
         returningHome = false;
+        RefreshBackButton();
         sceneReady = true;
         transition = null;
     }
 
     private void Update() {
+        //RefreshBackButton();
         if (!CanPlay) return;
-        if (LScreenBuild.IsWall && loading && localReady && remoteReady && !activationScheduled)
+        if (loading && localReady && remoteReady && !activationScheduled)
         {
             activationAt = LScreenLink.Instance.WallTime + 0.8d;
             if (LScreenLink.Instance.Send("Activate", FlowId, RoundId, null, true, activationAt)) activationScheduled = true;
         }
-        if (LScreenBuild.IsWall && sceneReady && remoteSceneReady && destination != null && !destination.Home && RoundId == 0 && activeManager != null) SchedulePreparation();
+        if (sceneReady && remoteSceneReady && destination != null && !destination.Home && RoundId == 0 && activeManager != null) SchedulePreparation();
         if (prepareScheduled && LScreenLink.Instance.WallTime >= prepareAt && activeManager != null && !loading)
         {
             prepareScheduled = false;
             activeManager.BeginReadyGoFromSceneControl();
         }
-        if (LScreenBuild.IsWall && startRequested && !startScheduled) TryScheduleGameStart();
+        if (startRequested && !startScheduled) TryScheduleGameStart();
         if (startScheduled && LScreenLink.Instance.WallTime >= startAt && activeManager != null && !loading)
         {
             startScheduled = false;
@@ -287,13 +313,13 @@ public class SceneControl : MonoBehaviour
     }
 
     public void Replay() {
-        if (!LScreenBuild.IsWall || loading || activeManager == null || !CanPlay) return;
+        if (loading || activeManager == null || !CanPlay) return;
         activeManager.ResetForLScreenReplay();
         SchedulePreparation();
     }
 
     public void ScheduleGameStart() {
-        if (!LScreenBuild.IsWall) return;
+
         startRequested = true;
         TryScheduleGameStart();
     }
@@ -305,9 +331,6 @@ public class SceneControl : MonoBehaviour
         startScheduled = true;
         startRequested = false;
     }
-
-    // 保留公共游戏基类使用的接口；墙面只接收地面发来的 VisualReady。
-    public bool ReportVisualReady(int revision) { return false; }
 
     public bool IsFloorReady(int revision) { return FloorVisualReady && remoteVisualRevision == revision; }
 
@@ -345,24 +368,12 @@ public class SceneControl : MonoBehaviour
             Debug.LogError("请把本预制体内的 Canvas 或其子节点绑定到 SceneControl.LevelMapParent。", this);
             return false;
         }
-        Transform branch = LevelMapParent;
-        while (branch != transform) { if (!branch.gameObject.activeSelf) branch.gameObject.SetActive(true); branch = branch.parent; }
         mapCanvas = LevelMapParent.GetComponentInParent<Canvas>();
         if (mapCanvas == null || !mapCanvas.transform.IsChildOf(transform))
         {
             Debug.LogError("二级地图的父节点必须属于本常驻预制体内的 Canvas。", this);
             return false;
         }
-        if (!mapCanvas.gameObject.activeSelf) mapCanvas.gameObject.SetActive(true);
-        mapCanvas.enabled = true;
-        mapCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        mapCanvas.sortingOrder = 30000;
-        if (mapCanvas.GetComponent<GraphicRaycaster>() == null) mapCanvas.gameObject.AddComponent<GraphicRaycaster>();
-        CanvasScaler scaler = mapCanvas.GetComponent<CanvasScaler>();
-        if (scaler == null) scaler = mapCanvas.gameObject.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1200f);
-        scaler.matchWidthOrHeight = 0.5f;
         return true;
     }
 
@@ -398,6 +409,8 @@ public class SceneControl : MonoBehaviour
 
     private void OnDestroy() {
         if (instance != this) return;
+        SceneManager.activeSceneChanged -= OnActiveSceneChanged;
+        if (BackBtn != null) BackBtn.RemoveListener(Back);
         if (LScreenLink.Instance != null) { LScreenLink.Instance.Received -= OnMessage; LScreenLink.Instance.PeerRestarted -= OnPeerRestarted; }
         DestroyMap();
         instance = null;

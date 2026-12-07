@@ -115,7 +115,7 @@ public class PirateMemoryGameManager : BaseGameManager
     }
 
     private void LateUpdate() {
-        if (!LScreenBuild.IsWall || !IsPreparing || preparationPreviewHidden || readyGoPanel == null || !readyGoPanel.IsCountingDown) return;
+        if (!IsPreparing || preparationPreviewHidden || readyGoPanel == null || !readyGoPanel.IsCountingDown) return;
         preparationPreviewHidden = true;
         HideFootprints();
     }
@@ -304,11 +304,7 @@ public class PirateMemoryGameManager : BaseGameManager
     }
 
     private void Choose(int side, AnswerSlot slot) {
-        if (!LScreenBuild.IsWall)
-        {
-            if (ReplicaCanInput && !slot.Button.IsCorrectLocked && (side == 0 ? replicaLeftEnabled : replicaRightEnabled)) SubmitLScreenInput(new MemoryGameData { Revision = networkRevision, Side = side, Index = System.Array.IndexOf(answers[side], slot) });
-            return;
-        }
+
         if (!IsGameRunning || !inputEnabled || questionResolved || !questionTimerRunning || slot.Button.IsCorrectLocked || progress[side] >= questionLength) return;
         bool correct = slot.Number == question[progress[side]];
         if (correct)
@@ -384,7 +380,7 @@ public class PirateMemoryGameManager : BaseGameManager
         base.OnDestroy();
     }
     private int networkRevision;
-    private bool replicaLeftEnabled, replicaRightEnabled;
+
     public override int LScreenRevision { get { return networkRevision; } }
     protected override System.Type LScreenDataType { get { return typeof(MemoryGameData); } }
     protected override LScreenGameData CaptureLScreenState() {
@@ -402,53 +398,9 @@ public class PirateMemoryGameManager : BaseGameManager
         return new MemoryGameData { Numbers = numbers, LeftLocked = leftLocked, RightLocked = rightLocked, LeftEnabled = IsGameRunning && inputEnabled && questionTimerRunning && progress[0] < questionLength, RightEnabled = IsGameRunning && inputEnabled && questionTimerRunning && progress[1] < questionLength };
     }
 
-    protected override void PrepareLScreenReplica() {
-        CleanupGame();
-        networkRevision = -1;
-        ReplicaVisualReady = false;
-    }
-
-    protected override void ApplyLScreenState(LScreenGameData value) {
-        MemoryGameData data = (MemoryGameData)value;
-        if (answers[0] == null || answers[1] == null || data.Numbers == null || data.LeftLocked == null || data.RightLocked == null || data.Numbers.Length != answers[0].Length || data.LeftLocked.Length != answers[0].Length || data.RightLocked.Length != answers[1].Length) return;
-        if (networkRevision != data.Revision)
-        {
-            CleanupGame();
-            networkRevision = data.Revision;
-            ReplicaVisualReady = false;
-            for (int side = 0; side < 2; side++) for (int i = 0; i < data.Numbers.Length; i++)
-            {
-                answers[side][i].Number = data.Numbers[i];
-                answers[side][i].Label.text = data.Numbers[i].ToString();
-                answers[side][i].Button.ResetForQuestion();
-            }
-            Sequence sequence = DOTween.Sequence().SetUpdate(true).Pause();
-            preparationEntrance = sequence;
-            InsertButtonEntrance(sequence);
-            sequence.OnComplete(() => { preparationEntrance = null; ReplicaVisualReady = true; RefreshLScreenReplicaButtons(); });
-            sequence.Play();
-        }
-        replicaLeftEnabled = data.LeftEnabled;
-        replicaRightEnabled = data.RightEnabled;
-        for (int side = 0; side < 2; side++) for (int i = 0; i < data.Numbers.Length; i++) if (side == 0 ? data.LeftLocked[i] : data.RightLocked[i]) answers[side][i].Button.LockCorrect();
-        RefreshLScreenReplicaButtons();
-    }
-
-    private void RefreshLScreenReplicaButtons() {
-        for (int side = 0; side < 2; side++) if (answers[side] != null) foreach (AnswerSlot slot in answers[side]) slot.Button.interactable = ReplicaCanInput && !slot.Button.IsCorrectLocked && (side == 0 ? replicaLeftEnabled : replicaRightEnabled);
-    }
-
-    protected override void OnLScreenReplicaStarted() { RefreshLScreenReplicaButtons(); }
     protected override void HandleLScreenInput(LScreenGameData data) {
         if (data.Revision != networkRevision || data.Side < 0 || data.Side > 1 || data.Index < 0 || data.Index >= answers[data.Side].Length) return;
         Choose(data.Side, answers[data.Side][data.Index]);
-    }
-
-    protected override void HandleLScreenFeedback(LScreenGameData data) {
-        if (data.Revision != networkRevision || data.Side < 0 || data.Side > 1 || data.Index < 0 || data.Index >= answers[data.Side].Length) return;
-        AnswerSlot slot = answers[data.Side][data.Index];
-        if (data.Correct) slot.Button.LockCorrect();
-        PlayAnswerEffect(data.Correct, GetScreenCenter(slot.Rect));
     }
 
     public override void CollectLScreenViews(List<Transform> wall, List<Transform> floor) {

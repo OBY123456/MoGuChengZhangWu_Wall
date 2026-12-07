@@ -21,7 +21,7 @@ public class EndPanel : MonoBehaviour
     {
         get
         {
-            if (!LScreenBuild.IsWall) return null;
+
             if (instance != null) return instance;
             GameObject prefab = Resources.Load<GameObject>("结算页面");
             if (prefab == null)
@@ -107,7 +107,7 @@ public class EndPanel : MonoBehaviour
     private Vector3 backgroundScale = Vector3.one;
 
     private void Awake() {
-        if (!LScreenBuild.IsWall) { Destroy(gameObject); return; }
+
         if (instance != null && instance != this)
         {
             Destroy(gameObject);
@@ -457,8 +457,6 @@ public class EndPanel : MonoBehaviour
         }
         return true;
     }
-
-
 
     private void AgainEvent() {
         BeginExit(true);

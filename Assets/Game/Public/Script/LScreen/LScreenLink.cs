@@ -25,8 +25,8 @@ public sealed class LScreenLink : MonoBehaviour
     public event Action<LScreenFrame> Received;
     public event Action PeerRestarted;
     public bool Connected { get { return !string.IsNullOrEmpty(peerId) && UDPSend.Instance != null && UDPSend.Instance.IsConnected; } }
-    public double WallTime { get { return Time.realtimeSinceStartup + (LScreenBuild.IsWall ? 0d : clockOffset); } }
-    public bool ClockReady { get { return LScreenBuild.IsWall || clockReady; } }
+    public double WallTime { get { return Time.realtimeSinceStartup; } }
+    public bool ClockReady { get { return true; } }
 
     private readonly string bootId = Guid.NewGuid().ToString("N");
     private readonly SortedDictionary<long, Pending> pending = new SortedDictionary<long, Pending>();
@@ -34,9 +34,8 @@ public sealed class LScreenLink : MonoBehaviour
     private readonly SortedDictionary<long, LScreenFrame> ordered = new SortedDictionary<long, LScreenFrame>();
     private string peerId;
     private long packetId, nextSequence, expectedSequence = 1;
-    private float nextHello, nextPing, nextCleanup;
-    private double clockOffset, bestRtt = double.MaxValue;
-    private bool clockReady;
+    private float nextHello, nextCleanup;
+
     private const int ChunkCharacters = 96;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)] private static void Bootstrap() {
@@ -53,7 +52,7 @@ public sealed class LScreenLink : MonoBehaviour
     private void Start() {
         // 启动时只获取一次常驻流程控制器；墙面由它创建 Resources/二级页面 宿主。
         SceneControl controller = SceneControl.Instance;
-        if (LScreenBuild.IsWall && controller == null) Debug.LogError("墙面初始化失败，请检查 Resources/二级页面 预制体及其根节点的 SceneControl。");
+        if (controller == null) Debug.LogError("墙面初始化失败，请检查 Resources/二级页面 预制体及其根节点的 SceneControl。");
         if (UDPReceive.Instance == null) gameObject.AddComponent<UDPReceive>();
         if (UDPSend.Instance == null) gameObject.AddComponent<UDPSend>();
     }
@@ -120,8 +119,7 @@ public sealed class LScreenLink : MonoBehaviour
         {
             if (frame.Kind != "Hello") return;
             string role = Decode<string>(frame.Json);
-            if (role == LScreenBuild.Role) { Debug.LogWarning("检测到同角色设备，请分别安装墙面端与地面端程序。"); return; }
-            if (role != "Wall" && role != "Floor") return;
+            if (role != "Floor") { Debug.LogWarning("墙面端只接受地面端的握手。"); return; }
             if (peerId != packet.Sender)
             {
                 bool restarted = !string.IsNullOrEmpty(peerId);
@@ -131,8 +129,6 @@ public sealed class LScreenLink : MonoBehaviour
                 assemblies.Clear();
                 nextSequence = 0;
                 expectedSequence = 1;
-                clockReady = false;
-                bestRtt = double.MaxValue;
                 if (restarted) PeerRestarted?.Invoke();
             }
             return;
@@ -153,20 +149,8 @@ public sealed class LScreenLink : MonoBehaviour
     }
 
     private void Deliver(LScreenFrame frame) {
-        if (frame.Kind == "ClockPing" && LScreenBuild.IsWall) { Send("ClockPong", "", 0, frame.At, false, WallTime); return; }
-        if (frame.Kind == "ClockPong" && !LScreenBuild.IsWall)
-        {
-            double sent = Decode<double>(frame.Json);
-            double now = Time.realtimeSinceStartup;
-            double rtt = now - sent;
-            if (rtt >= 0d && rtt < bestRtt + 0.005d)
-            {
-                bestRtt = Math.Min(bestRtt, rtt);
-                clockOffset = frame.At - (sent + now) * 0.5d;
-                clockReady = true;
-            }
-            return;
-        }
+        if (frame.Kind == "ClockPing") { Send("ClockPong", "", 0, frame.At, false, WallTime); return; }
+
         Received?.Invoke(frame);
     }
 
@@ -175,14 +159,10 @@ public sealed class LScreenLink : MonoBehaviour
         if (now >= nextHello && UDPSend.Instance != null && UDPSend.Instance.IsConnected)
         {
             nextHello = now + 0.5f;
-            Send("Hello", "", 0, LScreenBuild.Role, false);
+            Send("Hello", "", 0, "Wall", false);
         }
         if (!Connected) return;
-        if (!LScreenBuild.IsWall && now >= nextPing)
-        {
-            nextPing = now + 0.5f;
-            Send("ClockPing", "", 0, null, false, now);
-        }
+
         foreach (Pending message in new List<Pending>(pending.Values))
         {
             if (now - message.LastSent < 0.25f) continue;

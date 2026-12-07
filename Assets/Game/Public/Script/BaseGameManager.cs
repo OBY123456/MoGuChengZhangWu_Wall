@@ -56,11 +56,12 @@ public abstract class BaseGameManager : MonoBehaviour
     private int leftScoreTweenTarget, rightScoreTweenTarget;
     private Tween leftScoreTween, rightScoreTween;
 
+    private static int nextAnswerEffectOrder;
+
     protected bool IsScoreRolling => (leftScoreTween != null && leftScoreTween.IsActive()) || (rightScoreTween != null && rightScoreTween.IsActive());
 
     private int pendingGameplayActions;
     private bool gameEndRequested;
-    private static int nextAnswerEffectOrder;
 
     public ReadyGoPanel readyGoPanel;
 
@@ -74,7 +75,7 @@ public abstract class BaseGameManager : MonoBehaviour
 
     protected virtual void Awake() {
         StopBGM();
-        if (LScreenBuild.IsWall) EndPanel.Preload();
+        EndPanel.Preload();
         if (LScreenLink.Instance != null) LScreenLink.Instance.Received += OnLScreenMessage;
         questionTimer = QuestionDuration;
         ConfigureQuestionTimerImage();
@@ -96,7 +97,7 @@ public abstract class BaseGameManager : MonoBehaviour
     }
 
     private void AgainCallback(EventParamete data) {
-        if (LScreenBuild.IsWall && !sceneExitRequested && !IsGameRunning && !IsPreparing) SceneControl.Instance.Replay();
+        if (!sceneExitRequested && !IsGameRunning && !IsPreparing) SceneControl.Instance.Replay();
     }
 
     public void BeginReadyGoFromSceneControl() {
@@ -117,14 +118,7 @@ public abstract class BaseGameManager : MonoBehaviour
         }
 
         IsPreparing = true;
-        replicaReportedRevision = int.MinValue;
-        lastStateStamp = 0;
-        if (!LScreenBuild.IsWall)
-        {
-            ResetRoundState();
-            PrepareLScreenReplica();
-            return;
-        }
+
         StopBGM();
 
         if (nextQuestionRoutine != null)
@@ -229,7 +223,7 @@ public abstract class BaseGameManager : MonoBehaviour
     protected virtual void CreateNextQuestion() { }
 
     public void BeginActualGame() {
-        if (sceneExitRequested || SceneControl.IsTransitionInProgress || IsGameRunning || !IsPreparing || (LScreenBuild.IsWall && !readyGoStarted))
+        if (sceneExitRequested || SceneControl.IsTransitionInProgress || IsGameRunning || !IsPreparing || (!readyGoStarted))
         {
             return;
         }
@@ -240,11 +234,10 @@ public abstract class BaseGameManager : MonoBehaviour
 
         ResetRoundState();
         IsGameRunning = true;
-        if (LScreenBuild.IsWall) InitGame();
-        else OnLScreenReplicaStarted();
+        InitGame();
         RefreshTimerUI();
 
-        if (LScreenBuild.IsWall && IsGameRunning && BGM != null)
+        if (IsGameRunning && BGM != null)
         {
             BGM.Stop();
             BGM.Play();
@@ -268,7 +261,7 @@ public abstract class BaseGameManager : MonoBehaviour
 
     protected virtual void Update() {
         TickLScreen();
-        if (!LScreenBuild.IsWall || SceneControl.Instance == null || !SceneControl.Instance.CanPlay) return;
+        if (SceneControl.Instance == null || !SceneControl.Instance.CanPlay) return;
         if (!IsGameRunning)
             return;
 
@@ -304,7 +297,7 @@ public abstract class BaseGameManager : MonoBehaviour
     }
 
     protected void StartQuestionTimer() {
-        if (LScreenBuild.IsWall && !SceneControl.Instance.IsFloorReady(LScreenRevision))
+        if (!SceneControl.Instance.IsFloorReady(LScreenRevision))
         {
             deferredQuestionRevision = LScreenRevision;
             questionTimerRunning = false;
@@ -341,65 +334,6 @@ public abstract class BaseGameManager : MonoBehaviour
     protected virtual void OnGameEndWaitingForActions() { }
 
     /// <summary>传入 UI 屏幕坐标，生成 Z=0 的世界空间 SpriteRenderer 特效。</summary>
-    protected GameObject PlayAnswerEffect( bool correct, Vector2 screenPosition) {
-        int index = correct ? 0 : 1;
-
-        if (AnswerEff == null || index >= AnswerEff.Length || AnswerEff[index] == null)
-        {
-            return null;
-        }
-
-        Camera camera = AnswerEffectCamera != null ? AnswerEffectCamera : Camera.main;
-
-        if (camera == null)
-        {
-            Debug.LogWarning( "答题特效：没有找到带 MainCamera 标签的相机。", this);
-            return null;
-        }
-
-        Ray ray = camera.ScreenPointToRay(screenPosition);
-        Plane plane = new Plane(Vector3.forward, Vector3.zero);
-
-        if (!plane.Raycast(ray, out float distance))
-            return null;
-
-        Vector3 worldPosition = ray.GetPoint(distance);
-        worldPosition.z = 0f;
-
-        GameObject effect = LeanPool.Spawn(AnswerEff[index], worldPosition, Quaternion.identity, null);
-
-        if (effect == null)
-            return null;
-
-        effect.transform.SetParent(null, true);
-        effect.transform.position = worldPosition;
-
-        int order = Mathf.Clamp(AnswerEffectSortingOrder, -20000, 10000) + (nextAnswerEffectOrder++ % 1000) * 16;
-
-        SpriteRenderer[] renderers = effect.GetComponentsInChildren<SpriteRenderer>(true);
-
-        for (int i = 0; i < renderers.Length; i++)
-        {
-            renderers[i].sortingOrder = Mathf.Clamp(order + i, -32768, 32767);
-        }
-
-        if (renderers.Length == 0)
-        {
-            Debug.LogWarning( "答题特效预制体没有 SpriteRenderer。", effect);
-        }
-
-        PlaySprite player = effect.GetComponentInChildren<PlaySprite>(true);
-
-        if (player != null)
-        {
-            player.Reset();
-            player.Play();
-        }
-
-        LeanPool.Despawn( effect, Mathf.Max(0.01f, AnswerEffectLifetime));
-
-        return effect;
-    }
 
     protected void ScheduleNextQuestion(Action action) {
         if (gameEndRequested)
@@ -478,6 +412,67 @@ public abstract class BaseGameManager : MonoBehaviour
         QuestionTimerImage.fillMethod = Image.FillMethod.Horizontal;
         QuestionTimerImage.fillOrigin = (int)Image.OriginHorizontal.Left;
         QuestionTimerImage.fillAmount = 1f;
+    }
+
+    /// <summary>墙面通用答题特效：按UI屏幕坐标生成，并在播放后回收。</summary>
+    protected GameObject PlayAnswerEffect( bool correct, Vector2 screenPosition) {
+        int index = correct ? 0 : 1;
+
+        if (AnswerEff == null || index >= AnswerEff.Length || AnswerEff[index] == null)
+        {
+            return null;
+        }
+
+        Camera camera = AnswerEffectCamera != null ? AnswerEffectCamera : Camera.main;
+
+        if (camera == null)
+        {
+            Debug.LogWarning( "答题特效：没有找到带 MainCamera 标签的相机。", this);
+            return null;
+        }
+
+        Ray ray = camera.ScreenPointToRay(screenPosition);
+        Plane plane = new Plane(Vector3.forward, Vector3.zero);
+
+        if (!plane.Raycast(ray, out float distance))
+            return null;
+
+        Vector3 worldPosition = ray.GetPoint(distance);
+        worldPosition.z = 0f;
+
+        GameObject effect = LeanPool.Spawn(AnswerEff[index], worldPosition, Quaternion.identity, null);
+
+        if (effect == null)
+            return null;
+
+        effect.transform.SetParent(null, true);
+        effect.transform.position = worldPosition;
+
+        int order = Mathf.Clamp(AnswerEffectSortingOrder, -20000, 10000) + (nextAnswerEffectOrder++ % 1000) * 16;
+
+        SpriteRenderer[] renderers = effect.GetComponentsInChildren<SpriteRenderer>(true);
+
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            renderers[i].sortingOrder = Mathf.Clamp(order + i, -32768, 32767);
+        }
+
+        if (renderers.Length == 0)
+        {
+            Debug.LogWarning( "答题特效预制体没有 SpriteRenderer。", effect);
+        }
+
+        PlaySprite player = effect.GetComponentInChildren<PlaySprite>(true);
+
+        if (player != null)
+        {
+            player.Reset();
+            player.Play();
+        }
+
+        LeanPool.Despawn( effect, Mathf.Max(0.01f, AnswerEffectLifetime));
+
+        return effect;
     }
 
     private void SetDisplayedLeftScore(int value) {
@@ -607,7 +602,7 @@ public abstract class BaseGameManager : MonoBehaviour
             BGM.Stop();
 
         PublishLScreenState(true);
-        if (LScreenBuild.IsWall && EndPanel.Instance != null) EndPanel.Instance.ShowResult(result, leftScore, rightScore);
+        if (EndPanel.Instance != null) EndPanel.Instance.ShowResult(result, leftScore, rightScore);
     }
 
     public void GameEndBattle(int left, int right) {
@@ -674,43 +669,30 @@ public abstract class BaseGameManager : MonoBehaviour
         }
     }
     private float nextNetworkSnapshot;
-    private int snapshotStamp, lastStateStamp;
-    private int replicaReportedRevision = int.MinValue;
+    private int snapshotStamp;
+
     private int deferredQuestionRevision = int.MinValue;
-    private bool replicaServerRunning;
-    protected bool ReplicaVisualReady;
-    protected bool ReplicaCanInput { get { return !LScreenBuild.IsWall && IsGameRunning && replicaServerRunning && ReplicaVisualReady && SceneControl.Instance.CanPlay; } }
+
     public virtual int LScreenRevision { get { return 1; } }
     protected virtual Type LScreenDataType { get { return typeof(MathGameData); } }
     protected virtual LScreenGameData CaptureLScreenState() { return null; }
-    protected virtual void ApplyLScreenState(LScreenGameData data) { }
     protected virtual void HandleLScreenInput(LScreenGameData data) { }
-    protected virtual void HandleLScreenFeedback(LScreenGameData data) { }
-    protected virtual void PrepareLScreenReplica() { ReplicaVisualReady = false; }
-    protected virtual void OnLScreenReplicaStarted() { }
     public virtual void CollectLScreenViews(System.Collections.Generic.List<Transform> wall, System.Collections.Generic.List<Transform> floor) { }
 
     private void TickLScreen() {
         SceneControl controller = SceneControl.Instance;
         if (controller == null || controller.RoundId <= 0 || sceneExitRequested) return;
-        if (LScreenBuild.IsWall)
+        if (deferredQuestionRevision == LScreenRevision && IsGameRunning && controller.IsFloorReady(LScreenRevision)) StartQuestionTimer();
+        if ((IsPreparing || IsGameRunning) && Time.unscaledTime >= nextNetworkSnapshot)
         {
-            if (deferredQuestionRevision == LScreenRevision && IsGameRunning && controller.IsFloorReady(LScreenRevision)) StartQuestionTimer();
-            if ((IsPreparing || IsGameRunning) && Time.unscaledTime >= nextNetworkSnapshot)
-            {
-                nextNetworkSnapshot = Time.unscaledTime + 0.1f;
-                PublishLScreenState();
-            }
-        }
-        else if (ReplicaVisualReady && replicaReportedRevision != LScreenRevision && controller.CanPlay)
-        {
-            if (controller.ReportVisualReady(LScreenRevision)) replicaReportedRevision = LScreenRevision;
+            nextNetworkSnapshot = Time.unscaledTime + 0.1f;
+            PublishLScreenState();
         }
     }
 
     protected void PublishLScreenState(bool reliable = false) {
         SceneControl controller = SceneControl.Instance;
-        if (!LScreenBuild.IsWall || controller == null || controller.RoundId <= 0 || !controller.CanPlay) return;
+        if (controller == null || controller.RoundId <= 0 || !controller.CanPlay) return;
         LScreenGameData data = CaptureLScreenState();
         if (data == null) return;
         data.Revision = LScreenRevision;
@@ -724,12 +706,6 @@ public abstract class BaseGameManager : MonoBehaviour
         LScreenLink.Instance.Send("State:" + GetType().Name, controller.FlowId, controller.RoundId, data, reliable, 0d, ++snapshotStamp);
     }
 
-    protected void SubmitLScreenInput(LScreenGameData data) {
-        if (!ReplicaCanInput) return;
-        SceneControl controller = SceneControl.Instance;
-        LScreenLink.Instance.Send("Input:" + GetType().Name, controller.FlowId, controller.RoundId, data);
-    }
-
     protected void SendLScreenFeedback(LScreenGameData data) {
         SceneControl controller = SceneControl.Instance;
         LScreenLink.Instance.Send("Feedback:" + GetType().Name, controller.FlowId, controller.RoundId, data);
@@ -739,26 +715,11 @@ public abstract class BaseGameManager : MonoBehaviour
         SceneControl controller = SceneControl.Instance;
         if (controller == null || sceneExitRequested || controller.IsLoading || frame.Flow != controller.FlowId || frame.Round != controller.RoundId || frame.Round <= 0) return;
         string suffix = ":" + GetType().Name;
-        if (frame.Kind != "State" + suffix && frame.Kind != "Input" + suffix && frame.Kind != "Feedback" + suffix) return;
+        if (frame.Kind != "Input" + suffix || !IsGameRunning || !controller.CanPlay) return;
         LScreenGameData data;
         try { data = Newtonsoft.Json.JsonConvert.DeserializeObject(frame.Json, LScreenDataType) as LScreenGameData; }
         catch (Exception exception) { Debug.LogWarning("L幕玩法消息解析失败：" + exception.Message); return; }
-        if (data == null) return;
-        if (LScreenBuild.IsWall)
-        {
-            if (frame.Kind == "Input" + suffix && IsGameRunning && controller.CanPlay) HandleLScreenInput(data);
-            return;
-        }
-        if (frame.Kind == "Feedback" + suffix) { HandleLScreenFeedback(data); return; }
-        if (frame.Kind != "State" + suffix || frame.Stamp <= lastStateStamp) return;
-        lastStateStamp = frame.Stamp;
-        replicaServerRunning = data.Running;
-        questionTimer = data.QuestionRemaining;
-        questionTimerRunning = data.TimerRunning;
-        leftScore = data.LeftScore;
-        rightScore = data.RightScore;
-        if (!data.Running && !data.Preparing) IsGameRunning = false;
-        ApplyLScreenState(data);
+        if (data != null) HandleLScreenInput(data);
     }
 
     public void ResetForLScreenReplay() {
@@ -774,10 +735,6 @@ public abstract class BaseGameManager : MonoBehaviour
         startupOwnedBySceneControl = false;
         sceneExitRequested = false;
         deferredQuestionRevision = int.MinValue;
-        ReplicaVisualReady = false;
-        replicaServerRunning = false;
-        replicaReportedRevision = int.MinValue;
-        lastStateStamp = 0;
     }
 
 }

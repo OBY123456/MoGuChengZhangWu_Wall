@@ -5,7 +5,7 @@ using LanguageSetting;
 
 public class ChooseManager : MonoBehaviour
 {
-    public TouchUIButton BackBtn, ConfirmBtn;
+    public TouchUIButton ConfirmBtn;
     public CanvasGroup ChoosePanel;
     public ChooseBtn[] chooseBtns = new ChooseBtn[4];
     [HideInInspector] public Transform LevelMapParent; // 保留旧序列化引用；新版地图父节点在常驻 SceneControl 上配置。
@@ -22,18 +22,17 @@ public class ChooseManager : MonoBehaviour
         actions = new UnityAction[chooseBtns.Length];
         for (int i = 0; i < actions.Length; i++) { int index = i; actions[i] = () => SelectGame(index); }
         if (ConfirmBtn != null) confirmScale = ConfirmBtn.transform.localScale;
-        if (!LScreenBuild.IsWall) { if (ChoosePanel != null) LScreenView.Hide(ChoosePanel.transform); enabled = false; }
+
     }
 
     private void OnEnable() {
-        if (!LScreenBuild.IsWall) return;
+
         for (int i = 0; i < actions.Length; i++) if (chooseBtns[i] != null) chooseBtns[i].AddListener(actions[i]);
         if (ConfirmBtn != null)
         {
             ConfirmBtn.AddListener(ConfirmSelection);
             breath = ConfirmBtn.transform.DOScale(confirmScale * 1.05f, 0.7f).SetEase(Ease.InOutSine).SetLoops(-1, LoopType.Yoyo).SetUpdate(true);
         }
-        if (BackBtn != null) BackBtn.gameObject.SetActive(false);
         if (ChoosePanel != null) { ChoosePanel.alpha = 1f; ChoosePanel.interactable = true; ChoosePanel.blocksRaycasts = true; }
     }
 

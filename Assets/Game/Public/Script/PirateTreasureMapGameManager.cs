@@ -350,7 +350,7 @@ public class PirateTreasureMapGameManager : BaseGameManager
     }
 
     private void ChangeAnswer(int side) {
-        if (!LScreenBuild.IsWall) { SubmitPuzzleAction(side, 0); return; }
+
         if (!CanOperate(side)) return;
         answerIndices[side] = (answerIndices[side] + 1) % 4;
         answerAngles[side] = Random.Range(1, 4) * 90;
@@ -370,7 +370,7 @@ public class PirateTreasureMapGameManager : BaseGameManager
     }
 
     private void RotateAnswer(int side) {
-        if (!LScreenBuild.IsWall) { SubmitPuzzleAction(side, 1); return; }
+
         if (!CanOperate(side)) return;
         Transform rotationRoot = GetAnswerRotationRoot(side);
         if (rotationRoot == null) return;
@@ -394,7 +394,7 @@ public class PirateTreasureMapGameManager : BaseGameManager
     }
 
     private void InstallAnswer(int side) {
-        if (!LScreenBuild.IsWall) { SubmitPuzzleAction(side, 2); return; }
+
         if (!CanOperate(side)) return;
         bool correct = answerIndices[side] == jigsawQuestionDatas[questionIndex].Answer && IsCorrectRotation(answerAngles[side]);
         PlayAnswerEffect(correct, GetUiScreenPosition(QuestionImage));
@@ -415,10 +415,6 @@ public class PirateTreasureMapGameManager : BaseGameManager
         }
     }
 
-
-
-
-
     private static Camera GetUiCamera(Image image) {
         Canvas canvas = image != null ? image.canvas : null;
         if (canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay) return null;
@@ -430,8 +426,6 @@ public class PirateTreasureMapGameManager : BaseGameManager
         RectTransform rect = image.rectTransform;
         return RectTransformUtility.WorldToScreenPoint(GetUiCamera(image), rect.TransformPoint(rect.rect.center));
     }
-
-
 
     private bool CanOperate(int side) {
         if (!IsGameRunning || !inputEnabled) return false;
@@ -591,111 +585,18 @@ public class PirateTreasureMapGameManager : BaseGameManager
         base.OnDestroy();
     }
     private int networkRevision;
-    private readonly bool[] replicaAllowed = new bool[2];
+
     public override int LScreenRevision { get { return networkRevision; } }
     protected override System.Type LScreenDataType { get { return typeof(PuzzleGameData); } }
     protected override LScreenGameData CaptureLScreenState() {
         return new PuzzleGameData { QuestionIndex = questionIndex, AnswerIndices = (int[])answerIndices.Clone(), AnswerAngles = (int[])answerAngles.Clone(), Enabled = new bool[] { CanOperate(0), CanOperate(1) }, Solved = (bool[])sideSolved.Clone() };
     }
 
-    protected override void PrepareLScreenReplica() {
-        CleanupGame();
-        networkRevision = -1;
-        questionIndex = -1;
-        ReplicaVisualReady = false;
-    }
-
-    protected override void ApplyLScreenState(LScreenGameData value) {
-        PuzzleGameData data = (PuzzleGameData)value;
-        if (!IsValidReplicaQuestion(data)) return;
-        bool changed = networkRevision != data.Revision;
-        if (changed)
-        {
-            CleanupGame();
-            networkRevision = data.Revision;
-            questionIndex = data.QuestionIndex;
-            ReplicaVisualReady = false;
-            Sequence sequence = DOTween.Sequence().SetUpdate(true).Pause();
-            entranceSequence = sequence;
-            for (int side = 0; side < 2; side++)
-            {
-                Image image = GetAnswerImage(side);
-                answerIndices[side] = data.AnswerIndices[side];
-                answerAngles[side] = data.AnswerAngles[side];
-                image.sprite = jigsawQuestionDatas[questionIndex].Answers[answerIndices[side]];
-                image.enabled = true;
-                SetAnswerRotation(side, answerAngles[side]);
-                Transform root = GetAnswerRotationRoot(side);
-                root.localScale = Vector3.zero;
-                sequence.Insert(side * 4 * WaveStaggerInterval, CreateBounceTween(root, answerScales[side], AnswerAppearDuration));
-                for (int action = 0; action < 3; action++)
-                {
-                    Transform button = GetButton(side, action).transform;
-                    button.localScale = Vector3.zero;
-                    sequence.Insert((side * 4 + action + 1) * WaveStaggerInterval, CreateBounceTween(button, buttonScales[side, action], ButtonAppearDuration));
-                }
-            }
-            sequence.OnComplete(() => { entranceSequence = null; ReplicaVisualReady = true; RefreshLScreenReplicaButtons(); });
-            sequence.Play();
-        }
-        for (int side = 0; side < 2; side++)
-        {
-            replicaAllowed[side] = data.Enabled[side];
-            sideSolved[side] = data.Solved[side];
-            if (!changed && (answerIndices[side] != data.AnswerIndices[side] || answerAngles[side] != data.AnswerAngles[side]))
-            {
-                bool differentPiece = answerIndices[side] != data.AnswerIndices[side];
-                answerIndices[side] = data.AnswerIndices[side];
-                int previous = answerAngles[side];
-                answerAngles[side] = data.AnswerAngles[side];
-                Image image = GetAnswerImage(side);
-                image.sprite = jigsawQuestionDatas[questionIndex].Answers[answerIndices[side]];
-                Transform root = GetAnswerRotationRoot(side);
-                if (sideTweens[side] != null) sideTweens[side].Kill();
-                if (differentPiece)
-                {
-                    SetAnswerRotation(side, answerAngles[side]);
-                    root.localScale = answerScales[side] * AppearStartScale;
-                    int captured = side;
-                    sideTweens[side] = CreateBounceTween(root, answerScales[side], AnswerSwitchDuration).OnComplete(() => { sideTweens[captured] = null; RefreshLScreenReplicaButtons(); });
-                }
-                else
-                {
-                    int next = answerAngles[side] == 0 && previous == 270 ? 360 : answerAngles[side];
-                    int captured = side;
-                    sideTweens[side] = root.DOLocalRotate(GetEuler(next), AnswerRotateDuration, RotateMode.FastBeyond360).OnComplete(() => { sideTweens[captured] = null; SetAnswerRotation(captured, answerAngles[captured]); RefreshLScreenReplicaButtons(); });
-                }
-            }
-        }
-        RefreshLScreenReplicaButtons();
-    }
-
-    private bool IsValidReplicaQuestion(PuzzleGameData data) {
-        if (data.QuestionIndex < 0 || jigsawQuestionDatas == null || data.QuestionIndex >= jigsawQuestionDatas.Length || !IsValidQuestion(data.QuestionIndex)) return false;
-        if (data.AnswerIndices == null || data.AnswerAngles == null || data.Enabled == null || data.Solved == null || data.AnswerIndices.Length != 2 || data.AnswerAngles.Length != 2 || data.Enabled.Length != 2 || data.Solved.Length != 2) return false;
-        return data.AnswerIndices[0] >= 0 && data.AnswerIndices[0] < 4 && data.AnswerIndices[1] >= 0 && data.AnswerIndices[1] < 4;
-    }
-
-    private void RefreshLScreenReplicaButtons() {
-        for (int side = 0; side < 2; side++) for (int action = 0; action < 3; action++) GetButton(side, action).interactable = ReplicaCanInput && replicaAllowed[side] && !sideSolved[side] && sideTweens[side] == null;
-    }
-
-    private void SubmitPuzzleAction(int side, int action) {
-        if (!ReplicaCanInput || side < 0 || side > 1 || !replicaAllowed[side] || sideSolved[side] || sideTweens[side] != null) return;
-        SubmitLScreenInput(new PuzzleGameData { Revision = networkRevision, Side = side, Index = action });
-    }
-
-    protected override void OnLScreenReplicaStarted() { RefreshLScreenReplicaButtons(); }
     protected override void HandleLScreenInput(LScreenGameData data) {
         if (data.Revision != networkRevision || data.Side < 0 || data.Side > 1) return;
         if (data.Index == 0) ChangeAnswer(data.Side);
         if (data.Index == 1) RotateAnswer(data.Side);
         if (data.Index == 2) InstallAnswer(data.Side);
-    }
-
-    protected override void HandleLScreenFeedback(LScreenGameData data) {
-        if (data.Revision != networkRevision || data.Side < 0 || data.Side > 1) return;
-        PlayAnswerEffect(data.Correct, GetUiScreenPosition(GetAnswerImage(data.Side)));
     }
 
     public override void CollectLScreenViews(List<Transform> wall, List<Transform> floor) {

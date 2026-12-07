@@ -14,8 +14,8 @@ public static class LScreenView
         Add(wall, manager.QuestionTimerImage);
         Add(wall, manager.readyGoPanel);
         manager.CollectLScreenViews(wall, floor);
-        List<Transform> hidden = LScreenBuild.IsWall ? floor : wall;
-        List<Transform> kept = LScreenBuild.IsWall ? wall : floor;
+        List<Transform> hidden = floor;
+        List<Transform> kept = wall;
         foreach (Transform target in hidden)
         {
             if (target == null) continue;
@@ -26,10 +26,7 @@ public static class LScreenView
             if (ContainsAny(root, kept)) { Debug.LogWarning("L幕显示引用交叉，请把题目区和答案区放在独立父节点。", manager); continue; }
             Hide(root);
         }
-        if (!LScreenBuild.IsWall)
-        {
-            foreach (GameObject root in manager.gameObject.scene.GetRootGameObjects()) foreach (AudioSource source in root.GetComponentsInChildren<AudioSource>(true)) { source.Stop(); source.mute = true; }
-        }
+
     }
 
     public static void Add(List<Transform> targets, Component value) { if (value != null && !targets.Contains(value.transform)) targets.Add(value.transform); }
