@@ -27,6 +27,7 @@ public sealed class LScreenLink : MonoBehaviour
     public bool Connected { get { return !string.IsNullOrEmpty(peerId) && UDPSend.Instance != null && UDPSend.Instance.IsConnected; } }
     public double WallTime { get { return Time.realtimeSinceStartup; } }
     public bool ClockReady { get { return true; } }
+    public bool IsOwnPacket(LScreenPacket packet) { return packet != null && packet.Sender == bootId; }
 
     private readonly string bootId = Guid.NewGuid().ToString("N");
     private readonly SortedDictionary<long, Pending> pending = new SortedDictionary<long, Pending>();
@@ -50,6 +51,7 @@ public sealed class LScreenLink : MonoBehaviour
     }
 
     private void Start() {
+        Config.ProgramConfig config = Config.ProgramConfig.Instance;
         // 启动时只获取一次常驻流程控制器；墙面由它创建 Resources/二级页面 宿主。
         SceneControl controller = SceneControl.Instance;
         if (controller == null) Debug.LogError("墙面初始化失败，请检查 Resources/二级页面 预制体及其根节点的 SceneControl。");
@@ -81,6 +83,21 @@ public sealed class LScreenLink : MonoBehaviour
         }
         foreach (LScreenPacket packet in packets) Transmit(packet);
         return true;
+    }
+
+    // 使用无目标、无可靠序号的独立配置消息，使地面尚未握手时也能迁移端口。
+    public void SendSettingsOffer(LScreenSettingsData data, int port, string address = null) {
+        if (UDPSend.Instance == null) return;
+        string text = Encode(new LScreenFrame { Kind = "SettingsOffer", Flow = "", Json = Encode(data) });
+        int count = (text.Length + ChunkCharacters - 1) / ChunkCharacters;
+        if (count < 1 || count > 128) return;
+        long id = ++packetId;
+        for (int i = 0; i < count; i++)
+        {
+            int length = Math.Min(ChunkCharacters, text.Length - i * ChunkCharacters);
+            LScreenPacket packet = new LScreenPacket { Sender = bootId, Target = "", Id = id, Sequence = 0, Part = i, Count = count, Text = text.Substring(i * ChunkCharacters, length) };
+            UDPSend.Instance.SendToPort(packet, port, address);
+        }
     }
 
     private void Transmit(LScreenPacket packet) {
@@ -117,6 +134,12 @@ public sealed class LScreenLink : MonoBehaviour
         if (frame == null || string.IsNullOrEmpty(frame.Kind)) return;
         if (handshake)
         {
+            if (frame.Kind == "SettingsApplied")
+            {
+                LScreenSettingsData data = Decode<LScreenSettingsData>(frame.Json);
+                if (data != null && data.Version == 1) Config.ProgramConfig.Instance.ConfirmFloorSettings(data);
+                return;
+            }
             if (frame.Kind != "Hello") return;
             string role = Decode<string>(frame.Json);
             if (role != "Floor") { Debug.LogWarning("墙面端只接受地面端的握手。"); return; }
@@ -129,6 +152,7 @@ public sealed class LScreenLink : MonoBehaviour
                 assemblies.Clear();
                 nextSequence = 0;
                 expectedSequence = 1;
+                Config.ProgramConfig.Instance.RequestFloorSync();
                 if (restarted) PeerRestarted?.Invoke();
             }
             return;

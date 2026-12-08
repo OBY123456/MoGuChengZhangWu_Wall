@@ -73,3 +73,13 @@ public class MazeGameData : LScreenGameData
     public int LeftVersion, RightVersion, LeftCell, RightCell;
     public bool LeftEnabled, RightEnabled;
 }
+
+// 公共配置消息，不计入五种玩法数据；不改变已有 DataClass/ClassEnum。
+[Serializable]
+public class LScreenSettingsData
+{
+    public int Version = 1;
+    public string Revision;
+    public int WallPort, FloorPort;
+    public float GameDuration, QuestionDuration;
+}

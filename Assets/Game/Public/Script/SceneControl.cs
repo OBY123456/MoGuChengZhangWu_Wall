@@ -105,7 +105,8 @@ public class SceneControl : MonoBehaviour
 
     private void RefreshBackButton() {
         if (BackBtn == null) return;
-        bool visible = !returningHome && (loading || SceneManager.GetActiveScene().name != HomeSceneName);
+        string sceneName = SceneManager.GetActiveScene().name;
+        bool visible = !returningHome && sceneName != "授权" && (loading || sceneName != HomeSceneName);
         if (BackBtn.gameObject.activeSelf != visible) BackBtn.gameObject.SetActive(visible);
     }
 
@@ -280,7 +281,7 @@ public class SceneControl : MonoBehaviour
     }
 
     private void Update() {
-        //RefreshBackButton();
+        RefreshBackButton();
         if (!CanPlay) return;
         if (loading && localReady && remoteReady && !activationScheduled)
         {

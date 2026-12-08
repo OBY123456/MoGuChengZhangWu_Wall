@@ -60,6 +60,7 @@ public class UDPReceive : MonoBehaviour
     private void Start() {
         if (Instance != this) return;
         started = true;
+        listenPort = Config.ProgramConfig.Instance.WallPort;
         Init();
     }
 
@@ -95,6 +96,20 @@ public class UDPReceive : MonoBehaviour
             StopSocket(true);
             nextOpenTime = Time.realtimeSinceStartup + reopenIntervalSeconds;
         }
+    }
+
+    public bool RestartOnPort(int port) {
+        if (port < 1 || port > 65535) return false;
+        int oldPort = listenPort;
+        StopSocket(true);
+        listenPort = port;
+        nextOpenTime = 0f;
+        if (paused || !isActiveAndEnabled) return true;
+        Init();
+        if (socket != null) return true;
+        listenPort = oldPort;
+        Init();
+        return false;
     }
 
     private void ReceiveLoop(Socket activeSocket) {
@@ -182,7 +197,7 @@ public class UDPReceive : MonoBehaviour
             if (classEnum == ClassEnum.LScreenPacket)
             {
                 LScreenPacket packet = ClassToJson.Parse<LScreenPacket>(data.classJson);
-                if (packet != null && AcceptClient(remote) && LScreenLink.Instance != null) LScreenLink.Instance.ReceivePacket(packet);
+                if (packet != null && LScreenLink.Instance != null && !LScreenLink.Instance.IsOwnPacket(packet) && AcceptClient(remote)) LScreenLink.Instance.ReceivePacket(packet);
                 return;
             }
             if (classEnum == ClassEnum.HeartbeatData)

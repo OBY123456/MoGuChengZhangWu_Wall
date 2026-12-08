@@ -74,6 +74,8 @@ public abstract class BaseGameManager : MonoBehaviour
     [Min(0.01f)] public float AnswerEffectLifetime = 1f;
 
     protected virtual void Awake() {
+        GameDuration = Config.ProgramConfig.Instance.GameDuration;
+        QuestionDuration = Config.ProgramConfig.Instance.QuestionDuration;
         StopBGM();
         EndPanel.Preload();
         if (LScreenLink.Instance != null) LScreenLink.Instance.Received += OnLScreenMessage;
@@ -117,6 +119,8 @@ public abstract class BaseGameManager : MonoBehaviour
             return;
         }
 
+        GameDuration = Config.ProgramConfig.Instance.GameDuration;
+        QuestionDuration = Config.ProgramConfig.Instance.QuestionDuration;
         IsPreparing = true;
 
         StopBGM();
